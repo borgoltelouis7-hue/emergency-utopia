@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emergency Utopia</title><link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="/style.css"></head><body>
+<div id="loginView" class="center" hidden>
+  <form id="login" class="loginbox">
+    <div class="brand"><img src="/logo.png" alt=""><div><h1>EMERGENCY UTOPIA</h1><small>Restricted Terminal Access</small></div></div>
+    <label>Benutzername<input name="user" autocomplete="username" required></label>
+    <label>Passwort<input name="pass" type="password" autocomplete="current-password" required></label>
+    <button class="white">ANMELDEN</button>
+    <p>Zugang wird ausschließlich von einem Vorgesetzten vergeben.<br>Kein Zugang? Wende dich an deine Dienststelle.</p>
+  </form>
+</div>
+<div id="appView" hidden>
+  <header class="top"><img src="/logo.png" alt=""><b>EMERGENCY UTOPIA</b><span id="who"></span><button id="logout">Abmelden</button></header>
+  <main id="desktop"></main>
+  <div id="taskbar"></div>
+</div>
+
+<template id="tDispatch">
+  <div class="dhead"><h2>DISPATCH</h2><small>STREIFENDIENST // POLICE DEPARTMENT</small></div>
+  <div class="toolbar">
+    <div class="stat"><small>IM DIENST</small><b id="nDuty" class="green">0</b></div>
+    <div class="stat"><small>OFFENE EINSÄTZE</small><b id="nCalls">0</b></div>
+    <span id="myLine"></span>
+    <button id="bSwitch">Wechseln</button><button id="bDuty"></button>
+    <label class="vol">🔈<input id="vol" type="range" min="0" max="100" value="50" aria-label="Lautstärke"></label>
+    <button id="bCodes">10-Codes</button><output id="clock"></output><button id="bLead"></button>
+  </div>
+  <div class="cols">
+    <div>
+      <section><h3>LEITSTELLE</h3><small id="leadCount"></small><div id="lead"></div></section>
+      <section><h3>STREIFEN</h3><div id="units"></div>
+        <form id="fUnit" class="row lead-only"><input name="name" placeholder="Neue Einheit" required><button>+</button></form></section>
+    </div>
+    <div>
+      <section><h3>MEIN STATUS</h3><small id="myUnit"></small><div id="status"></div></section>
+      <section class="lead-only"><h3>ZUTEILUNG</h3><div id="waiting"></div></section>
+      <section class="lead-only"><h3>NEUER EINSATZ</h3>
+        <form id="fCall" class="row">
+          <input name="title" placeholder="Einsatz" required><input name="ort" placeholder="Ort">
+          <select name="prio" aria-label="Priorität"><option>Normal</option><option>Hoch</option><option>Niedrig</option></select>
+          <textarea name="info" placeholder="Details"></textarea><fieldset id="pick"></fieldset>
+          <button class="greenbtn">Dispatch senden</button>
+        </form></section>
+      <section><div class="shead"><h3 id="callHead">AKTIVER EINSATZ</h3><button id="bAll">Alle Einsätze</button></div><div id="calls"></div></section>
+    </div>
+    <div>
+      <section><h3>BOLO</h3><small>Fahndungsübersicht</small><div id="bolo"></div>
+        <form id="fBolo" class="row duty-only"><input name="title" placeholder="Kennzeichen / Name" required><input name="text" placeholder="Grund"><button>Ausschreiben</button></form></section>
+      <section><h3>NACHRICHTEN</h3><div id="msgs"></div>
+        <form id="fMsg" class="row duty-only"><input name="text" placeholder="Nachricht" required maxlength="200"><button class="greenbtn">Senden</button></form></section>
+    </div>
+  </div>
+</template>
+<dialog id="codes"><h3>10-CODES</h3><dl></dl><form method="dialog"><button>Schließen</button></form></dialog>
+<div id="toast" role="status"></div>
+<script src="/app.js"></script>
+</body></html>

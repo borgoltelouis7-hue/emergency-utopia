@@ -1,0 +1,17 @@
+Emergency Utopia - Anleitung
+
+1. Node.js (Version 18+) installieren: nodejs.org
+2. Im Ordner "emergency-utopia" ein Terminal öffnen:  node server.js
+3. Beim ersten Start steht das Admin-Passwort in der Konsole.
+4. Browser: http://localhost:3000   (eigener Port: PORT=3911 node server.js,
+   Windows PowerShell: $env:PORT=3911; node server.js)
+5. Unter "Mitarbeiter" Accounts für die Officer anlegen.
+6. Unter "Einstellungen" dein Passwort ändern.
+
+Leitstelle: "Dienst beginnen" -> einer klickt "Leitstelle übernehmen",
+teilt Officer den Streifen zu und sendet Dispatches.
+
+Hintergrundbild: eigenes Bild als public/hintergrund.jpg ablegen.
+Alle Daten liegen in data.json (regelmäßig sichern, nicht weitergeben).
+Ohne HTTPS werden Passwörter unverschlüsselt übertragen: keine Passwörter
+verwenden, die man woanders nutzt.
