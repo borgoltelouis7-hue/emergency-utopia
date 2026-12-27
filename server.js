@@ -133,7 +133,7 @@ http.createServer((req, res) => {
   if (url.startsWith('/api/')) return api(req, res, url).catch(() => { if (!res.headersSent) send(res, 400, { error: 'Fehlerhafte Anfrage' }); });
   const f = Object.hasOwn(files, url) && files[url];
   if (!f) { res.writeHead(404); return res.end('404'); }
-  const file = path.join(__dirname, 'public', f[0]);
+  const file = path.join(__dirname, f[0]);
   if (!fs.existsSync(file)) { res.writeHead(404); return res.end('404'); }
   res.writeHead(200, { 'Content-Type': f[1] + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(file).pipe(res);
