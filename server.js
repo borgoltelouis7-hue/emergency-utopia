@@ -1,4 +1,4 @@
-// Emergency Utopia - Start: node server.js   (keine Pakete nötig)
+// Emergency Utopia - Start: npm install && node server.js
 const leitstelle = require('./leitstelle');
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
@@ -7,28 +7,60 @@ const DB = path.join(process.env.DATA_DIR || __dirname, 'data.json');
 const hash = (pw, salt = crypto.randomBytes(16).toString('hex')) => salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
 const check = (pw, stored) => { const a = Buffer.from(hash(pw, stored.split(':')[0])), b = Buffer.from(stored); return a.length === b.length && crypto.timingSafeEqual(a, b); };
 const id = () => crypto.randomBytes(8).toString('hex');
-const save = () => { fs.writeFileSync(DB + '.tmp', JSON.stringify(db, null, 2)); fs.renameSync(DB + '.tmp', DB); };
 
-let db;
-if (fs.existsSync(DB)) db = JSON.parse(fs.readFileSync(DB, 'utf8'));
-else {
-  const pw = crypto.randomBytes(6).toString('base64url');
-  db = {
-    users: [{ id: id(), user: 'admin', pass: hash(pw), admin: true, name: 'Chief of Police', nummer: '001', rang: 'Chief of Police', einheit: 'Führung', status: 'Außer Dienst' }],
-    records: []
-  };
-  save();
-  console.log(`\n=== ERSTER START ===\nBenutzer: admin\nPasswort: ${pw}\nBitte notieren und nach dem Login ändern!\n`);
+// Speicher: mit DATABASE_URL in Postgres (bleibt dauerhaft), sonst lokal in data.json
+let db, pool = null, pending = false, writing = null;
+async function write() {
+  while (pending) {
+    pending = false;
+    const json = JSON.stringify(db, null, 2);
+    try {
+      if (pool) await pool.query('INSERT INTO eu_store (id, data) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET data = $1', [json]);
+      else { fs.writeFileSync(DB + '.tmp', json); fs.renameSync(DB + '.tmp', DB); }
+    } catch (e) {
+      console.error('Speichern fehlgeschlagen:', e.message);
+      pending = true;
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+  writing = null;
+}
+function save() { pending = true; writing ||= write(); }
+
+async function load() {
+  if (process.env.DATABASE_URL) {
+    const { Pool } = require('pg');
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+    pool.on('error', e => console.error('Datenbank:', e.message));
+    await pool.query('CREATE TABLE IF NOT EXISTS eu_store (id int PRIMARY KEY, data text NOT NULL)');
+    const r = await pool.query('SELECT data FROM eu_store WHERE id = 1');
+    if (r.rows.length) db = JSON.parse(r.rows[0].data);
+  } else if (process.env.RENDER) {
+    console.warn('\n!!! DATABASE_URL fehlt: Alle Daten gehen beim nächsten Neustart verloren !!!\n');
+  }
+  // Vorhandene data.json wird beim ersten Start übernommen
+  if (!db && fs.existsSync(DB)) { db = JSON.parse(fs.readFileSync(DB, 'utf8')); save(); }
+  if (!db) {
+    const pw = crypto.randomBytes(9).toString('base64url');
+    db = {
+      users: [{ id: id(), user: 'admin', pass: hash(pw), admin: true, name: 'Chief of Police', nummer: '001', rang: 'Chief of Police', einheit: 'Führung', status: 'Außer Dienst' }],
+      records: []
+    };
+    save();
+    console.log(`\n=== ERSTER START ===\nBenutzer: admin\nPasswort: ${pw}\nBitte notieren und nach dem Login ändern!\n`);
+  }
+  db.sessions ||= {};
 }
 
-const sessions = new Map(), tries = new Map();
+const tries = new Map();
+const sidHash = t => crypto.createHash('sha256').update(String(t)).digest('hex');
 const files = { '/': ['index.html', 'text/html'], '/style.css': ['style.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'], '/logo.png': ['logo.png', 'image/png'], '/hintergrund.jpg': ['hintergrund.jpg', 'image/jpeg'] };
 // Aktenarten: lead = nur Leitung schreibt, privat = nur eigene sichtbar
 const ARTEN = { personen: {}, vorlagen: { lead: true }, notizen: { privat: true }, wissen: { lead: true }, fahrzeuge: {}, ausbildungen: { lead: true }, berichte: {}, anzeigen: {}, netzwerk: {} };
 const RANKS_STATUS = ['Im Dienst', 'Außer Dienst', 'Abwesend'];
 const pub = u => ({ id: u.id, name: u.name, nummer: u.nummer, rang: u.rang, einheit: u.einheit, status: u.status });
 const clean = (v, max = 80) => String(v ?? '').trim().slice(0, max);
-const drop = uid => { for (const [t, s] of sessions) if (s.uid === uid) sessions.delete(t); };
+const drop = uid => { for (const [t, s] of Object.entries(db.sessions)) if (s.uid === uid || s.exp < Date.now()) delete db.sessions[t]; };
 
 function send(res, code, obj, headers = {}) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
@@ -43,7 +75,7 @@ function body(req) {
 }
 const token = req => (req.headers.cookie || '').match(/(?:^|; )sid=([a-f0-9]+)/)?.[1];
 function current(req) {
-  const s = sessions.get(token(req));
+  const s = db.sessions[sidHash(token(req))];
   if (!s || s.exp < Date.now()) return null;
   return db.users.find(u => u.id === s.uid) || null;
 }
@@ -73,9 +105,11 @@ async function api(req, res, url) {
     if (!u || !check(String(b.pass ?? ''), u.pass)) { t.n++; tries.set(key, t); return send(res, 401, { error: 'Benutzername oder Passwort falsch.' }); }
     tries.delete(key);
     const sid = crypto.randomBytes(32).toString('hex');
-    sessions.set(sid, { uid: u.id, exp: Date.now() + 8 * 3600000 });
+    for (const [t, s] of Object.entries(db.sessions)) if (s.exp < Date.now()) delete db.sessions[t];
+    db.sessions[sidHash(sid)] = { uid: u.id, exp: Date.now() + 30 * 86400000 };
+    save();
     const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
-    return send(res, 200, { ok: true }, { 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${secure}` });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': `sid=${sid}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secure}` });
   }
   if (!me) return send(res, 401, { error: 'Bitte anmelden.' });
 
@@ -84,7 +118,7 @@ async function api(req, res, url) {
     if (error) return send(res, 400, { error });
     save(); return send(res, 200, { ok: true });
   }
-  if (m === 'POST' && url === '/api/logout') { sessions.delete(token(req)); return send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' }); }
+  if (m === 'POST' && url === '/api/logout') { delete db.sessions[sidHash(token(req))]; save(); return send(res, 200, { ok: true }, { 'Set-Cookie': 'sid=; Path=/; Max-Age=0' }); }
   if (url === '/api/akten') {
     const old = b.id ? db.records.find(r => r.id === b.id) : null;
     const art = old ? old.art : b.art;
@@ -101,7 +135,7 @@ async function api(req, res, url) {
   if (m === 'POST' && url === '/api/password') {
     if (!check(String(b.alt ?? ''), me.pass)) return send(res, 400, { error: 'Altes Passwort falsch.' });
     if (String(b.neu ?? '').length < 8) return send(res, 400, { error: 'Mindestens 8 Zeichen.' });
-    me.pass = hash(String(b.neu)); save(); return send(res, 200, { ok: true });
+    me.pass = hash(String(b.neu)); for (const [t, s] of Object.entries(db.sessions)) if (s.uid === me.id && t !== sidHash(token(req))) delete db.sessions[t]; save(); return send(res, 200, { ok: true });
   }
 
   if (!me.admin) return send(res, 403, { error: 'Nur für die Leitung.' });
@@ -128,8 +162,9 @@ async function api(req, res, url) {
   send(res, 404, { error: 'Nicht gefunden' });
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
+  if (url === '/health') { res.writeHead(200); return res.end('ok'); }
   if (url.startsWith('/api/')) return api(req, res, url).catch(() => { if (!res.headersSent) send(res, 400, { error: 'Fehlerhafte Anfrage' }); });
   const f = Object.hasOwn(files, url) && files[url];
   if (!f) { res.writeHead(404); return res.end('404'); }
@@ -137,4 +172,9 @@ http.createServer((req, res) => {
   if (!fs.existsSync(file)) { res.writeHead(404); return res.end('404'); }
   res.writeHead(200, { 'Content-Type': f[1] + '; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(file).pipe(res);
-}).listen(PORT, () => console.log('Emergency Utopia läuft: http://localhost:' + PORT));
+});
+
+load().then(() => server.listen(PORT, () => console.log('Emergency Utopia läuft: http://localhost:' + PORT)))
+  // Lieber abbrechen als mit leeren Daten die Datenbank zu überschreiben
+  .catch(e => { console.error('Start fehlgeschlagen:', e.message); process.exit(1); });
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { await writing; process.exit(0); });

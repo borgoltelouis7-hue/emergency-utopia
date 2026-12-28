@@ -14,6 +14,7 @@
 </div>
 <div id="appView" hidden>
   <header class="top"><img src="/logo.png" alt=""><b>EMERGENCY UTOPIA</b><span id="who"></span><button id="logout">Abmelden</button></header>
+  <div id="panic" role="alert"></div>
   <main id="desktop"></main>
   <div id="taskbar"></div>
 </div>
@@ -26,7 +27,7 @@
     <span id="myLine"></span>
     <button id="bSwitch">Wechseln</button><button id="bDuty"></button>
     <label class="vol">🔈<input id="vol" type="range" min="0" max="100" value="50" aria-label="Lautstärke"></label>
-    <button id="bCodes">10-Codes</button><output id="clock"></output><button id="bLead"></button>
+    <button id="bPanic" class="redbtn">🚨 Panic</button><button id="bCodes">10-Codes</button><output id="clock"></output><button id="bLead"></button>
   </div>
   <div class="cols">
     <div>

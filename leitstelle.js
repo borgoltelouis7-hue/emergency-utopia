@@ -17,10 +17,13 @@ function stampOut(db, uid, zeit = Date.now()) {
 
 function state(db) {
   if (!db.dispatch) db.dispatch = {
-    duty: {}, leit: null, calls: [], bolo: [], msgs: [], nr: 0,
+    duty: {}, leits: [], history: [], panic: [], calls: [], bolo: [], msgs: [], nr: 0,
     units: Array.from({ length: 10 }, (_, i) => ({ id: 'a' + (20 + i), name: 'Adam ' + (20 + i), code: 'Code 1', car: '' }))
   };
-  return db.dispatch;
+  const d = db.dispatch;
+  d.leits ||= d.leit ? [d.leit] : []; delete d.leit;
+  d.history ||= []; d.panic ||= [];
+  return d;
 }
 
 // Gelöschte oder lange inaktive Officer austragen
@@ -31,7 +34,10 @@ function tidy(db) {
     if (!seen.has(uid)) seen.set(uid, Date.now());
     if (!db.users.some(u => u.id === uid) || Date.now() - seen.get(uid) > TIMEOUT) { stampOut(db, uid, seen.get(uid)); delete d.duty[uid]; changed = true; }
   }
-  if (d.leit && !(d.leit in d.duty)) { d.leit = null; changed = true; }
+  const before = d.leits.length + d.panic.length;
+  d.leits = d.leits.filter(x => x in d.duty);
+  d.panic = d.panic.filter(p => p.uid in d.duty);
+  if (before !== d.leits.length + d.panic.length) changed = true;
   for (const u of d.units) if ((u.car || u.code !== 'Code 1') && !Object.values(d.duty).includes(u.id)) { u.car = ''; u.code = 'Code 1'; changed = true; }
   return changed;
 }
@@ -42,9 +48,10 @@ function view(db, me, save) {
   const d = state(db);
   const officer = uid => { const u = db.users.find(x => x.id === uid); return { id: uid, name: u.name, nummer: u.nummer, rang: u.rang }; };
   return {
-    me: { ...officer(me.id), admin: me.admin, onDuty: me.id in d.duty, unit: d.duty[me.id] || null, lead: d.leit === me.id },
-    leit: d.leit ? officer(d.leit) : null,
-    officers: Object.entries(d.duty).map(([uid, unit]) => ({ ...officer(uid), unit, lead: d.leit === uid })),
+    me: { ...officer(me.id), admin: me.admin, onDuty: me.id in d.duty, unit: d.duty[me.id] || null, lead: d.leits.includes(me.id) },
+    leits: d.leits.map(officer),
+    history: d.history, panic: d.panic,
+    officers: Object.entries(d.duty).map(([uid, unit]) => ({ ...officer(uid), unit, lead: d.leits.includes(uid) })),
     units: d.units, calls: d.calls, bolo: d.bolo, msgs: d.msgs, codes: CODES
   };
 }
@@ -53,7 +60,7 @@ function view(db, me, save) {
 function act(db, me, b) {
   seen.set(me.id, Date.now());
   tidy(db);
-  const d = state(db), lead = d.leit === me.id, mine = d.duty[me.id] || null;
+  const d = state(db), lead = d.leits.includes(me.id), mine = d.duty[me.id] || null;
   const unit = uid => d.units.find(u => u.id === uid);
   const unitIds = list => (Array.isArray(list) ? list : []).filter(x => unit(x));
   const stamp = { von: me.name, zeit: Date.now() };
@@ -63,18 +70,18 @@ function act(db, me, b) {
   if (!(me.id in d.duty)) return 'Du bist nicht im Dienst.';
 
   switch (b.action) {
-    case 'duty_off': stampOut(db, me.id); delete d.duty[me.id]; if (lead) d.leit = null; break;
+    case 'duty_off': stampOut(db, me.id); delete d.duty[me.id]; d.leits = d.leits.filter(x => x !== me.id); d.panic = d.panic.filter(p => p.uid !== me.id); break;
     case 'lead_take':
-      if (d.leit && !lead && !me.admin) return 'Die Leitstelle ist schon besetzt.';
-      d.leit = me.id; d.duty[me.id] = null; break;
-    case 'lead_drop': if (!lead) return need; d.leit = null; break;
+      if (!lead) d.leits.push(me.id);
+      d.duty[me.id] = null; break;
+    case 'lead_drop': if (!lead) return need; d.leits = d.leits.filter(x => x !== me.id); break;
     case 'join':
       if (lead) return 'Gib zuerst die Leitstelle ab.';
       if (b.unit && !unit(b.unit)) return 'Einheit nicht gefunden.';
       d.duty[me.id] = b.unit || null; break;
     case 'assign':
       if (!lead) return need;
-      if (!(b.uid in d.duty) || b.uid === d.leit) return 'Officer nicht verfügbar.';
+      if (!(b.uid in d.duty) || d.leits.includes(b.uid)) return 'Officer nicht verfügbar.';
       if (b.unit && !unit(b.unit)) return 'Einheit nicht gefunden.';
       d.duty[b.uid] = b.unit || null; break;
     case 'code': case 'car': {
@@ -88,17 +95,37 @@ function act(db, me, b) {
     case 'call_new':
       if (!lead) return need;
       if (!clean(b.title)) return 'Titel fehlt.';
-      d.calls.push({ id: id(), nr: ++d.nr, title: clean(b.title), ort: clean(b.ort), info: clean(b.info, 300), prio: ['Niedrig', 'Normal', 'Hoch'].includes(b.prio) ? b.prio : 'Normal', units: unitIds(b.units), ...stamp }); break;
+      d.calls.push({ id: id(), nr: ++d.nr, title: clean(b.title), ort: clean(b.ort), info: clean(b.info, 300), prio: ['Niedrig', 'Normal', 'Hoch'].includes(b.prio) ? b.prio : 'Normal', units: unitIds(b.units), disp: me.name, log: [], ...stamp }); break;
     case 'call_units': {
       const c = d.calls.find(x => x.id === b.id);
       if (!lead) return need;
       if (!c) return 'Einsatz nicht gefunden.';
       c.units = unitIds(b.units); break;
     }
+    case 'call_claim': {
+      const c = d.calls.find(x => x.id === b.id);
+      if (!lead) return need;
+      if (!c) return 'Einsatz nicht gefunden.';
+      c.disp = me.name; break;
+    }
+    case 'call_note': {
+      const c = d.calls.find(x => x.id === b.id);
+      if (!c) return 'Einsatz nicht gefunden.';
+      if (!lead && !c.units.includes(mine)) return need;
+      if (!clean(b.text)) return 'Meldung ist leer.';
+      (c.log ||= []).push({ text: clean(b.text, 200), ...stamp });
+      c.log = c.log.slice(-30); break;
+    }
+    case 'panic':
+      if (!d.panic.some(p => p.uid === me.id)) d.panic.push({ id: id(), uid: me.id, unit: unit(mine)?.name || '', ...stamp });
+      break;
+    case 'panic_clear': d.panic = d.panic.filter(p => !(p.id === b.id && (lead || p.uid === me.id))); break;
     case 'call_close': {
       const c = d.calls.find(x => x.id === b.id);
       if (!c) return 'Einsatz nicht gefunden.';
       if (!lead && !c.units.includes(mine)) return need;
+      d.history.unshift({ ...c, units: c.units.map(x => unit(x)?.name).filter(Boolean), ende: Date.now(), closedBy: me.name });
+      d.history.length = Math.min(d.history.length, 200);
       d.calls = d.calls.filter(x => x !== c); break;
     }
     case 'bolo_add':

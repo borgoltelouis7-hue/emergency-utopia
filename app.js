@@ -1,6 +1,7 @@
 const $ = s => document.querySelector(s);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 let s = null, last = '', known = null, audio, showAll = false, z = 10;
+const drafts = new Map();
 
 function toast(t) { const x = $('#toast'); x.textContent = t; x.classList.add('show'); setTimeout(() => x.classList.remove('show'), 3000); }
 const post = (url, obj, method = 'POST') => fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj || {}) });
@@ -108,6 +109,22 @@ function einstellungen(body) {
   body.replaceChildren(el('h3', 'PASSWORT ÄNDERN'), form([alt, neu], 'Ändern', async (d, f) => { if (await api('/api/password', d)) { f.reset(); toast('Passwort geändert'); } }));
 }
 
+function protokoll(body) {
+  const search = input('suche', 'Einsatz, Ort oder Einheit suchen …'), out = el('div'), top = el('div', undefined, 'row');
+  const show = () => {
+    const q = search.value.toLowerCase();
+    out.replaceChildren(...(s.history || []).filter(c => [c.title, c.ort, c.info, ...c.units].join(' ').toLowerCase().includes(q)).map(c => {
+      const box = el('div', undefined, 'item ' + c.prio);
+      box.append(el('b', '#' + c.nr + ' ' + c.title), el('div', [c.ort, c.prio, c.units.join(', ')].filter(Boolean).join(' · '), 'mute'), el('p', c.info, 'pre'));
+      for (const l of c.log || []) box.append(el('div', time(l.zeit) + ' ' + l.von + ': ' + l.text, 'logline'));
+      box.append(el('small', date(c.zeit) + ' bis ' + time(c.ende) + ' · abgeschlossen von ' + c.closedBy));
+      return box;
+    }));
+    if (!out.children.length) out.append(el('p', 'Noch keine abgeschlossenen Einsätze.', 'mute'));
+  };
+  search.oninput = show; top.append(search); body.replaceChildren(top, out); show();
+}
+
 /* ---------- Symbole ---------- */
 const P = {
   radio: 'M12 12v9M8 21h8M7.8 7.8a6 6 0 000 8.4M16.2 7.8a6 6 0 010 8.4M5 5a10 10 0 000 14M19 5a10 10 0 010 14M12 11a1 1 0 100 2 1 1 0 000-2',
@@ -134,6 +151,7 @@ const APPS = [
   ['berichte', 'Einsatzberichte', 'doc', akten('berichte', ['Einsatz', 'Ort / Datum', 'Bericht'])],
   ['anzeigen', 'Strafanzeigen', 'shield', akten('anzeigen', ['Beschuldigte Person', 'Tatvorwurf', 'Sachverhalt'])],
   ['netzwerk', 'Netzwerkakten', 'net', akten('netzwerk', ['Gruppierung / Netzwerk', 'Status', 'Mitglieder und Erkenntnisse'])],
+  ['protokoll', 'Einsatzprotokoll', 'clock', protokoll],
   ['einstellungen', 'Einstellungen', 'gear', einstellungen]
 ];
 const grid = el('div', undefined, 'icons');
@@ -152,6 +170,7 @@ function openDispatch() {
     $('#bLead').onclick = () => send({ action: s.me.lead ? 'lead_drop' : 'lead_take' });
     $('#bSwitch').onclick = () => send({ action: 'join', unit: null });
     $('#bCodes').onclick = () => $('#codes').showModal();
+    $('#bPanic').onclick = () => { if (confirm('Panic-Alarm an alle auslösen?')) send({ action: 'panic' }); };
     $('#bAll').onclick = () => { showAll = !showAll; render(); };
     for (const [sel, action] of [['#fUnit', 'unit_add'], ['#fBolo', 'bolo_add'], ['#fMsg', 'msg'], ['#fCall', 'call_new']]) {
       $(sel).onsubmit = async e => {
@@ -164,12 +183,12 @@ function openDispatch() {
     render();
   });
 }
-function beep() {
+function beep(hoehe = 880) {
   const v = ($('#vol')?.value ?? 50) / 100;
   if (!audio || !v) return;
   [0, .22].forEach(t => {
     const o = audio.createOscillator(), g = audio.createGain();
-    o.frequency.value = 880; g.gain.value = v * .2; o.connect(g).connect(audio.destination);
+    o.frequency.value = hoehe; g.gain.value = v * .2; o.connect(g).connect(audio.destination);
     o.start(audio.currentTime + t); o.stop(audio.currentTime + t + .15);
   });
 }
@@ -178,7 +197,7 @@ addEventListener('pointerdown', () => { audio ||= new AudioContext(); audio.resu
 function loggedOut() {
   s = null; last = ''; known = null;
   for (const w of wins.values()) w.remove();
-  wins.clear(); $('#taskbar').replaceChildren(); $('#appView').hidden = true; $('#loginView').hidden = false;
+  wins.clear(); drafts.clear(); $('#panic').replaceChildren(); $('#taskbar').replaceChildren(); $('#appView').hidden = true; $('#loginView').hidden = false;
 }
 async function load() {
   let r;
@@ -189,14 +208,21 @@ async function load() {
   $('#loginView').hidden = true; $('#appView').hidden = false;
   if (text === last) return;
   // Offene Auswahlliste nicht unter der Maus neu aufbauen
-  if (s && document.activeElement?.matches('#status select, #status input, #waiting select')) return;
+  if (s && document.activeElement?.matches('#status input, #waiting select')) return;
   last = text; s = JSON.parse(text);
   $('#who').textContent = s.me.name + ' · ' + s.me.rang;
+  $('#panic').replaceChildren(...s.panic.map(p => {
+    const box = el('div', undefined, 'alarm');
+    box.append(el('span', '🚨 PANIC: ' + p.von + (p.unit ? ' (' + p.unit + ')' : '') + ' · ' + time(p.zeit)));
+    if (s.me.lead || s.me.name === p.von) box.append(button('Entwarnung', () => send({ action: 'panic_clear', id: p.id })));
+    return box;
+  }));
   render(); alarm();
 }
 function alarm() {
-  const now = new Set([...s.calls.filter(c => c.units.includes(s.me.unit)).map(c => c.id), ...s.msgs.map(m => m.id)]);
-  if (known && [...now].some(x => !known.has(x))) beep();
+  const now = new Set([...s.calls.filter(c => s.me.lead || c.units.includes(s.me.unit)).map(c => c.id), ...s.msgs.map(m => m.id), ...s.panic.map(p => p.id)]);
+  const neu = known ? [...now].filter(x => !known.has(x)) : [];
+  if (neu.length) beep(s.panic.some(p => neu.includes(p.id)) ? 1400 : 880);
   known = now;
 }
 function unitSelect(value, onchange, none) {
@@ -224,13 +250,14 @@ function render() {
   $('#myLine').textContent = !me.onDuty ? 'Außer Dienst' : me.lead ? 'Leitstelle — ' + me.name : (unit ? unit.name : 'Wartet') + ' — ' + me.name;
   $('#bDuty').textContent = me.onDuty ? 'Dienst beenden' : 'Dienst beginnen';
   $('#bDuty').className = me.onDuty ? '' : 'greenbtn';
-  $('#bLead').hidden = !me.onDuty || (!!s.leit && !me.lead && !me.admin);
-  $('#bLead').textContent = me.lead ? 'Leitstelle abgeben' : 'Leitstelle übernehmen';
+  $('#bLead').hidden = !me.onDuty;
+  $('#bPanic').hidden = !me.onDuty;
+  $('#bLead').textContent = me.lead ? 'Leitstelle verlassen' : 'Leitstelle beitreten';
   $('#bSwitch').hidden = !unit;
   document.querySelectorAll('.lead-only').forEach(x => x.hidden = !me.lead);
   document.querySelectorAll('.duty-only').forEach(x => x.hidden = !me.onDuty);
-  $('#leadCount').textContent = (s.leit ? 1 : 0) + ' im Dienst';
-  $('#lead').replaceChildren(s.leit ? el('span', s.leit.name + ' #' + s.leit.nummer, 'tag') : el('p', 'Leitstelle nicht besetzt.', 'mute'));
+  $('#leadCount').textContent = s.leits.length + ' im Dienst';
+  $('#lead').replaceChildren(...(s.leits.length ? s.leits.map(o => el('span', '🎧 ' + o.name + ' #' + o.nummer, 'tag')) : [el('p', 'Leitstelle nicht besetzt.', 'mute')]));
   $('#myUnit').textContent = unit ? unit.name : 'Keine Streife';
 
   $('#units').replaceChildren(...s.units.map(u => {
@@ -255,12 +282,11 @@ function render() {
     center.append(pick);
     st.append(el('div', '⏳ Du bist im Dienst und wartest auf eine Zuteilung durch die Leitstelle.', 'banner'), center);
   } else {
-    const row = el('div', undefined, 'row'), code = el('select'), car = input('car', 'Fahrzeug', unit.car);
-    code.append(...s.codes.map(c => new Option(c))); code.value = unit.code; car.maxLength = 30;
-    code.onchange = () => { const v = code.value; code.blur(); send({ action: 'code', code: v }); };
+    const row = el('div', undefined, 'row'), codes = el('div', undefined, 'codes'), car = input('car', 'Fahrzeug', unit.car);
+    codes.append(...s.codes.map(c => button(c, () => send({ action: 'code', code: c }), c === unit.code ? 'greenbtn' : ''))); car.maxLength = 30;
     car.onchange = () => { const v = car.value; car.blur(); send({ action: 'car', car: v }); };
-    row.append(code, car);
-    st.append(el('div', 'Du bist in ' + unit.name + '.', 'banner ok'), row);
+    row.append(car);
+    st.append(el('div', 'Du bist in ' + unit.name + '.', 'banner ok'), codes, row);
   }
 
   $('#waiting').replaceChildren(...s.officers.filter(o => !o.lead).map(o => {
@@ -280,9 +306,18 @@ function render() {
   const shown = all ? s.calls : s.calls.filter(c => c.units.includes(me.unit));
   $('#callHead').textContent = all ? 'ALLE EINSÄTZE' : 'AKTIVER EINSATZ';
   $('#bAll').hidden = me.lead; $('#bAll').textContent = showAll ? 'Mein Einsatz' : 'Alle Einsätze';
+  const typing = document.activeElement?.dataset.call, pos = document.activeElement?.selectionStart;
   $('#calls').replaceChildren(...shown.map(c => {
     const box = el('div', undefined, 'item ' + c.prio), foot = el('footer');
-    box.append(el('b', '#' + c.nr + ' ' + c.title), el('div', [c.ort, c.prio, time(c.zeit)].filter(Boolean).join(' · '), 'mute'), el('p', c.info));
+    box.append(el('b', '#' + c.nr + ' ' + c.title), el('div', [c.ort, c.prio, time(c.zeit), c.disp && '🎧 ' + c.disp].filter(Boolean).join(' · '), 'mute'), el('p', c.info, 'pre'));
+    for (const l of c.log || []) box.append(el('div', time(l.zeit) + ' ' + l.von + ': ' + l.text, 'logline'));
+    if (me.lead || c.units.includes(me.unit)) {
+      const note = input('text', 'Lagemeldung …', drafts.get(c.id) || ''); note.maxLength = 200;
+      note.dataset.call = c.id; note.oninput = () => drafts.set(c.id, note.value);
+      const f = form([note], 'Melden', async d => { note.blur(); if (await send({ action: 'call_note', id: c.id, text: d.text })) { drafts.delete(c.id); last = ''; note.value = ''; load(); } });
+      box.append(f);
+    }
+    if (me.lead && c.disp !== me.name) foot.append(button('Ich bearbeite', () => send({ action: 'call_claim', id: c.id })));
     for (const u of s.units) {
       const on = c.units.includes(u.id);
       if (me.lead && (on || s.officers.some(o => o.unit === u.id)))
@@ -294,6 +329,8 @@ function render() {
   }));
   if (!shown.length) $('#calls').append(el('p', 'Kein aktiver Einsatz.', 'mute'));
 
+  const again = typing && document.querySelector('[data-call="' + typing + '"]');
+  if (again) { again.focus(); again.setSelectionRange(pos, pos); }
   drawBolo($('#bolo'));
   $('#msgs').replaceChildren(...s.msgs.map(m => { const box = el('div', undefined, 'item'); box.append(el('div', m.text), el('small', time(m.zeit) + ' · ' + m.von)); return box; }));
   if (!s.msgs.length) $('#msgs').append(el('p', 'Keine Nachrichten.', 'mute'));

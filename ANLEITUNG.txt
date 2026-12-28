@@ -1,17 +1,21 @@
 Emergency Utopia - Anleitung
 
-1. Node.js (Version 18+) installieren: nodejs.org
-2. Im Ordner "emergency-utopia" ein Terminal öffnen:  node server.js
-3. Beim ersten Start steht das Admin-Passwort in der Konsole.
-4. Browser: http://localhost:3000   (eigener Port: PORT=3911 node server.js,
-   Windows PowerShell: $env:PORT=3911; node server.js)
-5. Unter "Mitarbeiter" Accounts für die Officer anlegen.
-6. Unter "Einstellungen" dein Passwort ändern.
+ONLINE (Render + Neon, Daten bleiben erhalten)
+1. Auf neon.com kostenlos registrieren, neues Projekt anlegen (Region Europa/Frankfurt).
+2. Dort auf "Connect" klicken und die Verbindungsadresse kopieren (beginnt mit postgresql://).
+3. Auf render.com beim Dienst: "Environment" -> neue Variable
+   Name: DATABASE_URL    Wert: die kopierte Adresse
+4. Unter "Settings" prüfen: Build Command "npm install", Start Command "node server.js".
+5. Die neuen Dateien auf GitHub hochladen ("Add file" -> "Upload files" -> "Commit changes").
+6. Beim allerersten Start mit der Datenbank steht das Admin-Passwort in den Render-"Logs".
+   Anmelden, Passwort ändern, Accounts unter "Mitarbeiter" anlegen.
 
-Leitstelle: "Dienst beginnen" -> einer klickt "Leitstelle übernehmen",
-teilt Officer den Streifen zu und sendet Dispatches.
+Die Adresse aus Schritt 2 ist geheim: nie auf GitHub hochladen oder weitergeben.
 
-Hintergrundbild: eigenes Bild als public/hintergrund.jpg ablegen.
-Alle Daten liegen in data.json (regelmäßig sichern, nicht weitergeben).
-Ohne HTTPS werden Passwörter unverschlüsselt übertragen: keine Passwörter
-verwenden, die man woanders nutzt.
+LOKAL
+npm install, dann node server.js, Browser: http://localhost:3000
+Ohne DATABASE_URL liegen die Daten in data.json.
+
+LEITSTELLE
+"Dienst beginnen" -> "Leitstelle beitreten" (mehrere gleichzeitig möglich).
+Hintergrundbild: eigenes Bild als hintergrund.jpg in den Hauptordner legen.
